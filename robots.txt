@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /admin.html
+Disallow: /medecin.html
+Disallow: /profil.html
+Disallow: /connection.html
+
+Sitemap: https://barham-optic.vercel.app/sitemap.xml

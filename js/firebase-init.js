@@ -20,7 +20,7 @@ const firebaseConfig = {
 };
 
 // Initialisation de Firebase
-const app = initializeApp(firebaseConfig);
+export const app = initializeApp(firebaseConfig);
 
 // Initialisation de la base de données et exportation pour pouvoir l'utiliser ailleurs
 export const db = getFirestore(app);

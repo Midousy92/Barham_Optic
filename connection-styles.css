@@ -131,7 +131,8 @@ form {
   width: 100%;
 }
 
-.container h1 {
+.container h1,
+.toggle-panel h2 {
   font-size: 36px;
   margin: -10px 0;
 }
@@ -334,7 +335,8 @@ form {
     padding: 20px;
   }
 
-  .toggle-panel h1 {
+  .toggle-panel h1,
+  .toggle-panel h2 {
     font-size: 30px;
   }
 }

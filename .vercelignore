@@ -1,0 +1,8 @@
+# Exclure les fichiers non destinés au site en production sur Vercel
+frontend-web/
+*.md
+generate_uml.js
+images_uml/
+firestore.rules
+.vscode/
+.git/

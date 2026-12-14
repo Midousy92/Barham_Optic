@@ -1,209 +1,259 @@
 // c:\Users\MIDOU\Desktop\Barham-Optic-html\js\cart.js
 
+import { auth, db } from "./firebase-init.js";
+import { collection, addDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js";
+import { escapeHTML, sanitizeImageSrc, parsePrice } from "./utils.js";
+
 // Initialisation globale pour que le panier soit accessible depuis le stockage local
-let cart = JSON.parse(localStorage.getItem('barham_cart')) || [];
+let cart = JSON.parse(localStorage.getItem("barham_cart")) || [];
+cart = cart.map((item) => ({
+    id: item.id || `${item.nom || ""}_${item.marque || ""}_${item.image || ""}`,
+    nom: item.nom || "Article",
+    marque: item.marque || "",
+    prix: parsePrice(item.prix),
+    image: item.image || "",
+    quantite: Math.max(1, parseInt(item.quantite || 1, 10))
+}));
 
-// Le numéro WhatsApp (sans le '+')
-const WHATSAPP_NUMBER = "221775197241"; 
+const WHATSAPP_NUMBER = "221775197241";
 
-document.addEventListener("DOMContentLoaded", () => {
+function initCart() {
     // 1. Injecter le HTML du panier flottant si non présent
     if (!document.getElementById("cart-floating-btn")) {
         const cartHTML = `
-            <!-- Bouton flottant -->
-            <div id="cart-floating-btn" class="cart-floating-btn">
-                <i class='bx bx-shopping-bag'></i>
-                <span id="cart-count">${cart.length}</span>
-            </div>
+            <button type="button" id="cart-floating-btn" class="cart-floating-btn" aria-label="Ouvrir mon panier">
+                <i class='bx bx-shopping-bag' aria-hidden="true"></i>
+                <span id="cart-count">0</span>
+            </button>
 
-            <!-- Panneau latéral du panier -->
-            <div id="cart-sidebar" class="cart-sidebar">
+            <aside id="cart-sidebar" class="cart-sidebar" aria-label="Panier d'achat">
                 <div class="cart-header">
                     <h2>Mon Panier</h2>
-                    <i class='bx bx-x' id="close-cart"></i>
-                </div>
-                <div class="cart-items" id="cart-items-container">
-                    <!-- Les produits s'afficheront ici -->
-                </div>
-                <div class="cart-footer">
-                    <button id="send-whatsapp-btn" class="whatsapp-btn">
-                        <i class='bx bxl-whatsapp'></i> Commander sur WhatsApp
+                    <button type="button" id="close-cart" class="cart-close-btn" aria-label="Fermer le panier">
+                        <i class='bx bx-x' aria-hidden="true"></i>
                     </button>
                 </div>
-            </div>
-            
-            <!-- Fond grisé quand le panier est ouvert -->
+                <div class="cart-items" id="cart-items-container"></div>
+                <div class="cart-footer">
+                    <div class="cart-total-row">
+                        <span>Total</span>
+                        <span id="cart-total-amount">0 FCFA</span>
+                    </div>
+                    <button type="button" id="send-whatsapp-btn" class="whatsapp-btn">
+                        <i class='bx bxl-whatsapp' aria-hidden="true"></i> Commander sur WhatsApp
+                    </button>
+                </div>
+            </aside>
+
             <div id="cart-overlay" class="cart-overlay"></div>
         `;
-        document.body.insertAdjacentHTML('beforeend', cartHTML);
+        document.body.insertAdjacentHTML("beforeend", cartHTML);
     }
 
-    // 2. Gestion de l'ouverture et fermeture du panier
     const cartBtn = document.getElementById("cart-floating-btn");
     const cartSidebar = document.getElementById("cart-sidebar");
     const closeCart = document.getElementById("close-cart");
     const cartOverlay = document.getElementById("cart-overlay");
+    const itemsContainer = document.getElementById("cart-items-container");
 
-    function toggleCart() {
-        cartSidebar.classList.toggle("open");
-        cartOverlay.classList.toggle("open");
-        updateCartUI(); // Met à jour l'affichage au cas où
+    function toggleCart(forceOpen) {
+        const shouldOpen = typeof forceOpen === "boolean" ? forceOpen : !cartSidebar.classList.contains("open");
+        cartSidebar.classList.toggle("open", shouldOpen);
+        cartOverlay.classList.toggle("open", shouldOpen);
+        if (shouldOpen) updateCartUI();
     }
 
-    cartBtn.addEventListener("click", toggleCart);
-    closeCart.addEventListener("click", toggleCart);
-    cartOverlay.addEventListener("click", toggleCart);
+    cartBtn.addEventListener("click", () => toggleCart());
+    closeCart.addEventListener("click", () => toggleCart(false));
+    cartOverlay.addEventListener("click", () => toggleCart(false));
 
-    // 3. Gestion de l'ajout au panier (Délégation d'événements pour prendre en compte les éléments dynamiques)
+    // 3. Ajout au panier (délégation d'événements pour éléments statiques & dynamiques)
     document.body.addEventListener("click", (e) => {
-        // Clic sur l'icône ou le texte : on remonte au bouton parent
-        const addBtn = e.target.closest('.add-to-cart-btn');
+        const addBtn = e.target.closest(".add-to-cart-btn");
         if (addBtn) {
             e.preventDefault();
-            const nom = addBtn.getAttribute("data-nom");
-            const marque = addBtn.getAttribute("data-marque");
-            const prix = addBtn.getAttribute("data-prix");
-            const image = addBtn.getAttribute("data-image");
+            const nom = addBtn.getAttribute("data-nom") || "Article";
+            const marque = addBtn.getAttribute("data-marque") || "";
+            const prix = parsePrice(addBtn.getAttribute("data-prix"));
+            const image = addBtn.getAttribute("data-image") || "";
+            const id = addBtn.getAttribute("data-id") || `${nom}_${marque}_${image}`;
 
-            ajouterAuPanier({ nom, marque, prix, image });
-            
-            // Petite animation personnalisée du bouton d'ajout
-            const originalText = addBtn.innerHTML;
+            ajouterAuPanier({ id, nom, marque, prix, image });
+
+            if (!addBtn.dataset.originalHtml) {
+                addBtn.dataset.originalHtml = addBtn.innerHTML;
+            }
             addBtn.innerHTML = "<i class='bx bx-check'></i> Ajouté";
             addBtn.style.backgroundColor = "#ffd401";
-            addBtn.style.color = "white";
+            addBtn.style.color = "#183153";
             addBtn.style.borderColor = "#ffd401";
-            
-            setTimeout(() => {
-                addBtn.innerHTML = originalText;
-                addBtn.style.backgroundColor = ""; 
+
+            clearTimeout(addBtn._cartFeedbackTimer);
+            addBtn._cartFeedbackTimer = setTimeout(() => {
+                addBtn.innerHTML = addBtn.dataset.originalHtml;
+                addBtn.style.backgroundColor = "";
                 addBtn.style.color = "";
                 addBtn.style.borderColor = "";
             }, 1000);
         }
     });
 
-    // 4. Fonction pour ajouter au panier
-    function ajouterAuPanier(produit) {
-        // Vérifier si déjà dans le panier
-        const index = cart.findIndex(p => p.nom === produit.nom && p.marque === produit.marque);
-        if (index === -1) {
-            cart.push(produit); // Ajout si inexistant
-        } else {
-            alert("Cet article est déjà dans votre panier.");
+    // Délégation pour quantités (+/-) et suppression dans le panier
+    itemsContainer.addEventListener("click", (e) => {
+        const removeBtn = e.target.closest(".remove-item-btn");
+        if (removeBtn) {
+            const index = parseInt(removeBtn.getAttribute("data-index"), 10);
+            if (!Number.isNaN(index)) {
+                cart.splice(index, 1);
+                sauvegarderPanier();
+                updateCartUI();
+            }
             return;
         }
-        
+
+        const qtyBtn = e.target.closest(".cart-qty-btn");
+        if (qtyBtn) {
+            const index = parseInt(qtyBtn.getAttribute("data-index"), 10);
+            const delta = parseInt(qtyBtn.getAttribute("data-delta"), 10);
+            if (!Number.isNaN(index) && cart[index]) {
+                cart[index].quantite += delta;
+                if (cart[index].quantite <= 0) {
+                    cart.splice(index, 1);
+                }
+                sauvegarderPanier();
+                updateCartUI();
+            }
+        }
+    });
+
+    function ajouterAuPanier(produit) {
+        const index = cart.findIndex((p) => p.id === produit.id);
+        if (index === -1) {
+            cart.push({ ...produit, quantite: 1 });
+        } else {
+            cart[index].quantite += 1;
+        }
+
         sauvegarderPanier();
         updateCartUI();
 
-        // Animation du bouton flottant pour attirer l'attention
         cartBtn.classList.add("bounce");
         setTimeout(() => cartBtn.classList.remove("bounce"), 500);
     }
 
-    // 5. Mettre à jour l'UI du panier
+    function getTotalItems() {
+        return cart.reduce((sum, item) => sum + (item.quantite || 1), 0);
+    }
+
+    function getTotalPrix() {
+        return cart.reduce((sum, item) => sum + (item.prix || 0) * (item.quantite || 1), 0);
+    }
+
     function updateCartUI() {
-        document.getElementById("cart-count").innerText = cart.length;
-        const container = document.getElementById("cart-items-container");
-        container.innerHTML = "";
+        document.getElementById("cart-count").textContent = String(getTotalItems());
+        const totalEl = document.getElementById("cart-total-amount");
+        if (totalEl) {
+            totalEl.textContent = `${getTotalPrix().toLocaleString("fr-FR")} FCFA`;
+        }
+
+        itemsContainer.innerHTML = "";
 
         if (cart.length === 0) {
-            container.innerHTML = "<p class='empty-cart-msg'>Votre panier est vide.</p>";
+            itemsContainer.innerHTML = "<p class='empty-cart-msg'>Votre panier est vide.</p>";
             return;
         }
 
         cart.forEach((produit, index) => {
-            container.innerHTML += `
+            const safeImg = sanitizeImageSrc(produit.image);
+            const safeNom = escapeHTML(produit.nom);
+            const safeMarque = escapeHTML(produit.marque);
+            const qty = produit.quantite || 1;
+            const lineTotal = (produit.prix || 0) * qty;
+
+            itemsContainer.insertAdjacentHTML(
+                "beforeend",
+                `
                 <div class="cart-item">
-                    <img src="${produit.image}" alt="${produit.nom}">
+                    <img src="${safeImg}" alt="${safeNom}">
                     <div class="cart-item-info">
-                        <h4>${produit.nom}</h4>
-                        <p>${produit.marque}</p>
-                        <span>${produit.prix} FCFA</span>
+                        <h4>${safeNom}</h4>
+                        <p>${safeMarque}</p>
+                        <span class="cart-item-price">${lineTotal.toLocaleString("fr-FR")} FCFA</span>
+                        <div class="cart-qty-controls">
+                            <button type="button" class="cart-qty-btn" data-index="${index}" data-delta="-1" aria-label="Diminuer la quantité">-</button>
+                            <span class="cart-qty-value">${qty}</span>
+                            <button type="button" class="cart-qty-btn" data-index="${index}" data-delta="1" aria-label="Augmenter la quantité">+</button>
+                        </div>
                     </div>
-                    <i class='bx bx-trash remove-item' data-index="${index}"></i>
+                    <button type="button" class="remove-item-btn" data-index="${index}" aria-label="Supprimer ${safeNom}">
+                        <i class='bx bx-trash' aria-hidden="true"></i>
+                    </button>
                 </div>
-            `;
-        });
-
-        // Supprimer du panier
-        document.querySelectorAll('.remove-item').forEach(btn => {
-            btn.addEventListener("click", (e) => {
-                const index = e.target.getAttribute("data-index");
-                cart.splice(index, 1);
-                sauvegarderPanier();
-                updateCartUI();
-            });
+                `
+            );
         });
     }
 
-    // 6. Sauvegarder dans localStorage
     function sauvegarderPanier() {
-        localStorage.setItem('barham_cart', JSON.stringify(cart));
+        localStorage.setItem("barham_cart", JSON.stringify(cart));
     }
 
-    // 7. Validation et envois sur WhatsApp avec sauvegarde Firestore
     document.getElementById("send-whatsapp-btn").addEventListener("click", async () => {
         if (cart.length === 0) {
             alert("Votre panier est vide !");
             return;
         }
 
-        const initialBtnText = document.getElementById("send-whatsapp-btn").innerHTML;
-        document.getElementById("send-whatsapp-btn").innerHTML = "<i class='bx bx-loader-alt bx-spin'></i> Traitement...";
-        document.getElementById("send-whatsapp-btn").disabled = true;
+        const sendBtn = document.getElementById("send-whatsapp-btn");
+        const initialBtnText = sendBtn.innerHTML;
+        sendBtn.innerHTML = "<i class='bx bx-loader-alt bx-spin'></i> Traitement...";
+        sendBtn.disabled = true;
+
+        const orderSnapshot = cart.map((item) => ({ ...item }));
+        const totalPrix = getTotalPrix();
+        const totalItems = getTotalItems();
 
         try {
-            // Importation asynchrone de Firebase pour ne pas bloquer le script cart.js non-module
-            const { getAuth } = await import("https://www.gstatic.com/firebasejs/12.11.0/firebase-auth.js");
-            const { getFirestore, collection, addDoc, serverTimestamp } = await import("https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js");
-            const { app } = await import("./firebase-init.js");
-            
-            const auth = getAuth(app);
-            const db = getFirestore(app);
             const user = auth.currentUser;
-
             if (user) {
-                // Sauvegarde de la commande dans Firebase si connecté
                 await addDoc(collection(db, "commandes"), {
                     userId: user.uid,
                     date: serverTimestamp(),
-                    articles: cart,
-                    totalItems: cart.length,
-                    status: "En attente" // Le statut par défaut
+                    articles: orderSnapshot,
+                    totalItems: totalItems,
+                    totalPrix: totalPrix,
+                    status: "En attente"
                 });
-                console.log("Commande sauvegardée dans l'historique.");
-            } else {
-                console.log("Utilisateur non connecté. Commande effectuée en tant qu'invité (non sauvegardée).");
             }
         } catch (error) {
             console.error("Erreur lors de la sauvegarde de la commande :", error);
         }
 
-        // Préparation du message WhatsApp
         let message = "Bonjour Barham Optic, je souhaite commander les articles de ma sélection :%0A%0A";
-        
-        cart.forEach((p, i) => {
-            message += `${i + 1}. *${p.nom}* (${p.marque}) - ${p.prix} FCFA%0A`;
+        orderSnapshot.forEach((p, i) => {
+            const qty = p.quantite || 1;
+            const sousTotal = (p.prix || 0) * qty;
+            message += `${i + 1}. *${encodeURIComponent(p.nom)}* (${encodeURIComponent(p.marque)}) ×${qty} - ${sousTotal} FCFA%0A`;
         });
-        
-        message += "%0AMerci de m'informer de leur disponibilité.";
+        message += `%0A*Total estimé : ${totalPrix} FCFA*%0A%0AMerci de m'informer de leur disponibilité.`;
 
-        // Redirection vers WhatsApp (contournement des bloqueurs de popup mobile)
-        const url = `https://wa.me/${WHATSAPP_NUMBER}?text=${message}`;
-        window.location.href = url;
-
-        // Vider le panier après commande
         cart = [];
         sauvegarderPanier();
         updateCartUI();
-        toggleCart();
+        toggleCart(false);
 
-        document.getElementById("send-whatsapp-btn").innerHTML = initialBtnText;
-        document.getElementById("send-whatsapp-btn").disabled = false;
+        sendBtn.innerHTML = initialBtnText;
+        sendBtn.disabled = false;
+
+        const url = `https://wa.me/${WHATSAPP_NUMBER}?text=${message}`;
+        window.location.href = url;
     });
 
-    // Premier rendu au chargement
     updateCartUI();
-});
+}
+
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initCart);
+} else {
+    initCart();
+}

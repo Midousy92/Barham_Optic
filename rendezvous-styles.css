@@ -177,6 +177,7 @@ input:focus, select:focus, textarea:focus {
 
 .btn-submit:hover {
     background: #ffd401;
+    color: #183153;
 }
 
 .btn-submit:disabled {

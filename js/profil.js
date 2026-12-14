@@ -2,32 +2,44 @@
 
 import { auth, db } from "./firebase-init.js";
 import { onAuthStateChanged, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/12.11.0/firebase-auth.js";
-import { doc, getDoc, updateDoc, collection, query, where, getDocs, deleteDoc } from "https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js";
+import {
+    doc,
+    getDoc,
+    updateDoc,
+    collection,
+    query,
+    where,
+    getDocs,
+    deleteDoc,
+    runTransaction
+} from "https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js";
+import { escapeHTML, parsePrice } from "./utils.js";
+import { remplirOrdonnanceModal } from "./ordonnance.js";
 
 document.addEventListener("DOMContentLoaded", () => {
-    
-    // Elements UI
     const profilZone = document.getElementById("profil-zone");
     const unauthZone = document.getElementById("unauth-zone");
-    
+
     const displayEmail = document.getElementById("display-email");
     const displayName = document.getElementById("display-name");
-    
+
     const inputEmail = document.getElementById("input-email");
     const inputUsername = document.getElementById("input-username");
-    
+
     const profilForm = document.getElementById("profil-form");
     const msgBox = document.getElementById("profil-msg");
     const btnSave = document.getElementById("btn-save");
-    
+
     const logoutBtn = document.getElementById("logout-btn");
     const resetPasswordBtn = document.getElementById("reset-password-btn");
-    
+    const rdvList = document.getElementById("rdv-list");
+    const achatsList = document.getElementById("achats-list-container");
+
     let currentUserId = null;
 
     function showMessage(type, text) {
         msgBox.className = `firebase-msg ${type}`;
-        msgBox.innerHTML = text;
+        msgBox.textContent = text;
         msgBox.style.display = "block";
         setTimeout(() => { msgBox.style.display = "none"; }, 5000);
     }
@@ -35,58 +47,51 @@ document.addEventListener("DOMContentLoaded", () => {
     // 1. SURVEILLANCE DE L'ÉTAT DE CONNEXION
     onAuthStateChanged(auth, async (user) => {
         if (user) {
-            // L'utilisateur est connecté
             currentUserId = user.uid;
             profilZone.style.display = "grid";
             unauthZone.style.display = "none";
-            
-            // Initialisation de l'email (provient directement de Firebase Auth)
+
             displayEmail.innerText = user.email;
             inputEmail.value = user.email;
 
             try {
-                // On récupère les infos Firestore du client
                 const userDoc = await getDoc(doc(db, "utilisateurs", user.uid));
-                
+
                 if (userDoc.exists()) {
                     const userData = userDoc.data();
                     displayName.innerText = userData.username || "Client Barham";
                     inputUsername.value = userData.username || "";
-                    
-                    // Remplissage du dossier médical
+
                     if (userData.dossierMedical && Object.keys(userData.dossierMedical).length > 0) {
                         const d = userData.dossierMedical;
                         const dateExam = d.exam_date || d.date;
-                        document.getElementById('profil-exam-date').innerHTML = `Mise à jour : <em>${dateExam ? new Date(dateExam).toLocaleDateString('fr-FR') : 'Date non précisée'}</em>`;
-                        
-                        document.getElementById('btn-view-dossier').style.display = 'inline-block';
-                        document.getElementById('no-dossier-msg').style.display = 'none';
-                        
-                        // Préparer le contenu du modal complet
-                        window.patientDossierComplet = d; 
+                        const examDateEl = document.getElementById("profil-exam-date");
+                        examDateEl.textContent = "Mise à jour : ";
+                        const em = document.createElement("em");
+                        em.textContent = dateExam ? new Date(dateExam).toLocaleDateString("fr-FR") : "Date non précisée";
+                        examDateEl.appendChild(em);
+
+                        document.getElementById("btn-view-dossier").style.display = "inline-block";
+                        document.getElementById("btn-print-ord").style.display = "inline-block";
+                        document.getElementById("no-dossier-msg").style.display = "none";
+
+                        window.patientDossierComplet = d;
                     } else {
-                        document.getElementById('btn-view-dossier').style.display = 'none';
-                        document.getElementById('no-dossier-msg').style.display = 'block';
+                        document.getElementById("btn-view-dossier").style.display = "none";
+                        document.getElementById("btn-print-ord").style.display = "none";
+                        document.getElementById("no-dossier-msg").style.display = "block";
                     }
-                    
                 } else {
-                    // Si le document Firestore n'a pas été créé lors de l'inscription
                     displayName.innerText = "Nouveau Client";
                     inputUsername.value = "";
                 }
 
-                // 2. On lance la récupération de l'historique des rendez-vous
                 chargerMesRendezVous(user.uid);
-
-                // 3. On lance la récupération de l'historique des achats
                 chargerHistoriqueAchats(user.uid);
-
             } catch (error) {
                 console.error("Erreur lors de la récupération des infos:", error);
             }
-            
         } else {
-            // L'utilisateur N'EST PAS connecté
             profilZone.style.display = "none";
             unauthZone.style.display = "block";
             currentUserId = null;
@@ -97,29 +102,22 @@ document.addEventListener("DOMContentLoaded", () => {
     if (profilForm) {
         profilForm.addEventListener("submit", async (e) => {
             e.preventDefault();
-            
             if (!currentUserId) return;
-            
+
             btnSave.disabled = true;
             btnSave.innerHTML = "<i class='bx bx-loader-alt bx-spin'></i> Enregistrement...";
 
             const newUsername = inputUsername.value.trim();
 
             try {
-                // Met à jour Firestore
                 await updateDoc(doc(db, "utilisateurs", currentUserId), {
                     username: newUsername
                 });
-                
-                // Mettre à jour l'affichage sur la gauche
                 displayName.innerText = newUsername;
-                
                 showMessage("success", "✅ Profil mis à jour avec succès !");
             } catch (error) {
                 console.error("Erreur mise à jour:", error);
-                
-                // Si le document n'existait pas vraiment on le crée ou on affiche une erreur
-                if (error.code === 'not-found') {
+                if (error.code === "not-found") {
                     showMessage("error", "❌ Document introuvable, veuillez vous reconnecter.");
                 } else {
                     showMessage("error", "❌ Impossible de mettre à jour le profil.");
@@ -137,7 +135,7 @@ document.addEventListener("DOMContentLoaded", () => {
             if (confirm("Voulez-vous vraiment vous déconnecter ?")) {
                 try {
                     await signOut(auth);
-                    window.location.href = "index.html"; // Retour à l'accueil
+                    window.location.href = "index.html";
                 } catch (error) {
                     console.error("Erreur lors de la déconnexion", error);
                     alert("Erreur lors de la déconnexion.");
@@ -146,7 +144,7 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    // RÉINITIALISER LE MOT DE PASSE (Password Reset)
+    // RÉINITIALISER LE MOT DE PASSE
     if (resetPasswordBtn) {
         resetPasswordBtn.addEventListener("click", async () => {
             const userEmail = inputEmail.value;
@@ -168,14 +166,12 @@ document.addEventListener("DOMContentLoaded", () => {
     // HISTORIQUE DES RENDEZ-VOUS
     // -----------------------------------------------------------------
     async function chargerMesRendezVous(uid) {
-        const rdvList = document.getElementById("rdv-list");
         rdvList.innerHTML = `<p style="text-align:center; color:#777;"><i class='bx bx-loader-alt bx-spin'></i> Chargement des rendez-vous...</p>`;
-        
+
         try {
-            // Création de la requête : chercher dans "rendezvous" OÙ "userId" = UID du client connecté
             const q = query(collection(db, "rendezvous"), where("userId", "==", uid));
             const querySnapshot = await getDocs(q);
-            
+
             if (querySnapshot.empty) {
                 rdvList.innerHTML = `<p style="text-align:center; color:#777; padding: 20px 0;">Vous n'avez aucun rendez-vous à venir.</p>`;
                 return;
@@ -188,60 +184,79 @@ document.addEventListener("DOMContentLoaded", () => {
                 rdvs.push(data);
             });
 
-            // Tri chronologique : du plus proche date(min) au plus lointain
             rdvs.sort((a, b) => new Date(a.date) - new Date(b.date));
+            rdvList.innerHTML = "";
 
-            rdvList.innerHTML = ""; // Vider le conteneur
-            
-            rdvs.forEach(rdv => {
-                const dateFormatee = new Date(rdv.date).toLocaleDateString('fr-FR');
-                
+            rdvs.forEach((rdv) => {
+                const dateFormatee = new Date(rdv.date).toLocaleDateString("fr-FR");
+
                 let statutClass = "status-attente";
                 if (rdv.statut === "Confirmé") statutClass = "status-confirme";
                 if (rdv.statut === "Terminé") statutClass = "status-termine";
 
-                // Afficher le bouton annuler seulement si le rdv n'est pas déjà terminé
                 let cancelBtnHtml = "";
                 if (rdv.statut !== "Terminé") {
-                    cancelBtnHtml = `<button class="btn-cancel-rdv" onclick="annulerMonRdv('${rdv.id}')"><i class='bx bx-x'></i> Annuler</button>`;
+                    cancelBtnHtml = `<button type="button" class="btn-cancel-rdv" data-rdv-id="${escapeHTML(rdv.id)}"><i class='bx bx-x'></i> Annuler</button>`;
                 }
 
                 const cardHtml = `
                     <div class="rdv-card">
                         <div class="rdv-card-info">
-                            <h4><i class='bx bx-calendar'></i> ${dateFormatee} à ${rdv.heure}</h4>
-                            <p>Motif : ${rdv.motif}</p>
+                            <h4><i class='bx bx-calendar'></i> ${escapeHTML(dateFormatee)} à ${escapeHTML(rdv.heure)}</h4>
+                            <p>Motif : ${escapeHTML(rdv.motif)}</p>
                         </div>
                         <div class="rdv-card-actions">
-                            <span class="rdv-status ${statutClass}">${rdv.statut}</span>
+                            <span class="rdv-status ${statutClass}">${escapeHTML(rdv.statut)}</span>
                             ${cancelBtnHtml}
                         </div>
                     </div>
                 `;
-                rdvList.insertAdjacentHTML('beforeend', cardHtml);
+                rdvList.insertAdjacentHTML("beforeend", cardHtml);
             });
-
         } catch (error) {
             console.error("Erreur chargement rdv :", error);
-            rdvList.innerHTML = `<p style="text-align:center; color:#e74c3c; font-size:14px; padding: 10px;">
-                                    Erreur sécurité (Alerter le développeur) : <br> ${error.message}
-                                 </p>`;
+            rdvList.innerHTML = `<p style="text-align:center; color:#e74c3c; font-size:14px; padding: 10px;">Impossible de charger vos rendez-vous.</p>`;
         }
     }
 
-    // Rendre la fonction accessible depuis le onclick du HTML généré dynamiquement
-    window.annulerMonRdv = async function(rdvId) {
-        if (confirm("🚨 Êtes-vous sûr de vouloir annuler ce rendez-vous ?")) {
-            try {
-                await deleteDoc(doc(db, "rendezvous", rdvId));
-                // Recharger l'affichage instantanément
-                if (currentUserId) chargerMesRendezVous(currentUserId);
-            } catch (error) {
-                console.error("Erreur annulation:", error);
-                alert("❌ Impossible d'annuler le rendez-vous. Problème de permission Firebase.");
+    if (rdvList) {
+        rdvList.addEventListener("click", async (e) => {
+            const cancelBtn = e.target.closest(".btn-cancel-rdv");
+            if (!cancelBtn) return;
+            const rdvId = cancelBtn.getAttribute("data-rdv-id");
+            if (!rdvId) return;
+
+            if (confirm("Êtes-vous sûr de vouloir annuler ce rendez-vous ?")) {
+                try {
+                    const rdvRef = doc(db, "rendezvous", rdvId);
+                    const rdvSnap = await getDoc(rdvRef);
+                    if (rdvSnap.exists()) {
+                        const rdvData = rdvSnap.data();
+                        if (rdvData.date && rdvData.heure && rdvData.statut !== "Annulé") {
+                            const slotRef = doc(db, "creneaux", `${rdvData.date}_${rdvData.heure}`);
+                            try {
+                                await runTransaction(db, async (tx) => {
+                                    const slotSnap = await tx.get(slotRef);
+                                    if (slotSnap.exists()) {
+                                        const nextCount = Math.max(0, (slotSnap.data().count || 1) - 1);
+                                        tx.update(slotRef, { count: nextCount });
+                                    }
+                                });
+                            } catch (slotErr) {
+                                console.warn("Impossible de libérer le créneau :", slotErr);
+                            }
+                        }
+                    }
+
+                    await deleteDoc(rdvRef);
+                    if (currentUserId) chargerMesRendezVous(currentUserId);
+                } catch (error) {
+                    console.error("Erreur annulation:", error);
+                    alert("❌ Impossible d'annuler le rendez-vous.");
+                }
             }
-        }
-    };
+        });
+    }
 
     // -----------------------------------------------------------------
     // GESTION DU MODAL DOSSIER MEDICAL
@@ -274,20 +289,22 @@ document.addEventListener("DOMContentLoaded", () => {
             };
 
             let html = "<div style='display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 15px;'>";
-            for (let key in d) {
+            let hasVisible = false;
+            for (const key in d) {
                 if (d[key] === "" || d[key] === false || d[key] === "false") continue;
+                hasVisible = true;
                 let value = d[key];
                 if (value === true || value === "true") value = "Oui";
-                let label = labels[key] || key;
+                const label = labels[key] || key;
                 html += `
                     <div style="background: #f8f9fa; padding: 10px 15px; border-left: 3px solid #3498db; border-radius: 4px;">
-                        <strong style="color: #2c3e50; display:block; margin-bottom:5px;">${label}</strong>
-                        <span style="color: #555; white-space: pre-wrap;">${value}</span>
+                        <strong style="color: #2c3e50; display:block; margin-bottom:5px;">${escapeHTML(label)}</strong>
+                        <span style="color: #555; white-space: pre-wrap;">${escapeHTML(value)}</span>
                     </div>
                 `;
             }
             html += "</div>";
-            if(Object.keys(d).length === 0) html = "<p>Aucune information médicale enregistrée.</p>";
+            if (!hasVisible) html = "<p>Aucune information médicale enregistrée.</p>";
 
             dossierContentView.innerHTML = html;
             viewDossierModal.style.display = "flex";
@@ -304,15 +321,14 @@ document.addEventListener("DOMContentLoaded", () => {
     // HISTORIQUE DES ACHATS
     // -----------------------------------------------------------------
     async function chargerHistoriqueAchats(uid) {
-        const achatsList = document.getElementById("achats-list-container");
-        if (!achatsList) return;
+        if (!achatsList || !uid) return;
 
         achatsList.innerHTML = `<p style="text-align:center; color:#777;"><i class='bx bx-loader-alt bx-spin'></i> Chargement des achats...</p>`;
-        
+
         try {
             const q = query(collection(db, "commandes"), where("userId", "==", uid));
             const querySnapshot = await getDocs(q);
-            
+
             if (querySnapshot.empty) {
                 achatsList.innerHTML = `<p style="text-align:center; color:#777; padding: 20px 0;">Vous n'avez pas encore effectué d'achats liés à ce compte.</p>`;
                 return;
@@ -325,19 +341,24 @@ document.addEventListener("DOMContentLoaded", () => {
                 achats.push(data);
             });
 
-            // Tri chronologique : du plus récent au plus ancien
             achats.sort((a, b) => {
-                const dateA = a.date ? a.date.toDate() : new Date(0);
-                const dateB = b.date ? b.date.toDate() : new Date(0);
+                const dateA = a.date && typeof a.date.toDate === "function" ? a.date.toDate() : new Date(0);
+                const dateB = b.date && typeof b.date.toDate === "function" ? b.date.toDate() : new Date(0);
                 return dateB - dateA;
             });
 
             achatsList.innerHTML = "";
-            
-            achats.forEach(achat => {
-                const dateObj = achat.date ? achat.date.toDate() : new Date();
-                const dateFormatee = dateObj.toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-                
+
+            achats.forEach((achat) => {
+                const dateObj = achat.date && typeof achat.date.toDate === "function" ? achat.date.toDate() : new Date();
+                const dateFormatee = dateObj.toLocaleDateString("fr-FR", {
+                    day: "2-digit",
+                    month: "long",
+                    year: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit"
+                });
+
                 let statutClass = "status-attente";
                 let styleInline = "";
                 if (achat.status === "Validée") statutClass = "status-confirme";
@@ -346,17 +367,22 @@ document.addEventListener("DOMContentLoaded", () => {
 
                 let articlesHtml = '<ul style="list-style:none; padding:0; margin:10px 0 0 0; font-size:13px; color:#555;">';
                 if (achat.articles && achat.articles.length > 0) {
-                    achat.articles.forEach(art => {
-                        articlesHtml += `<li style="margin-bottom:5px;">• <b>${art.nom}</b> (${art.marque}) - ${art.prix} FCFA</li>`;
+                    achat.articles.forEach((art) => {
+                        const qty = art.quantite || 1;
+                        const unitPrice = parsePrice(art.prix);
+                        const qtyLabel = qty > 1 ? ` ×${qty}` : "";
+                        articlesHtml += `<li style="margin-bottom:5px;">• <b>${escapeHTML(art.nom)}</b> (${escapeHTML(art.marque)})${qtyLabel} - ${(unitPrice * qty).toLocaleString("fr-FR")} FCFA</li>`;
                     });
                 }
-                articlesHtml += '</ul>';
+                articlesHtml += "</ul>";
 
-                const totalPrix = achat.articles ? achat.articles.reduce((sum, item) => sum + parseInt(item.prix.toString().replace(/\s+/g, '') || 0), 0) : 0;
+                const totalPrix = achat.articles
+                    ? achat.articles.reduce((sum, item) => sum + parsePrice(item.prix) * (item.quantite || 1), 0)
+                    : 0;
 
                 let actionHtml = "";
                 if (achat.status === "En attente" || !achat.status) {
-                    actionHtml = `<button onclick="annulerCommande('${achat.id}')" style="background:#e74c3c; color:white; border:none; padding:6px 12px; border-radius:4px; font-size:12px; cursor:pointer;"><i class='bx bx-x'></i> Annuler</button>`;
+                    actionHtml = `<button type="button" class="btn-cancel-order" data-order-id="${escapeHTML(achat.id)}" style="background:#e74c3c; color:white; border:none; padding:6px 12px; border-radius:4px; font-size:12px; cursor:pointer;"><i class='bx bx-x'></i> Annuler</button>`;
                 }
 
                 const cardHtml = `
@@ -364,40 +390,46 @@ document.addEventListener("DOMContentLoaded", () => {
                         <div class="rdv-card-info" style="width: 100%;">
                             <div style="display:flex; justify-content:space-between; align-items:start;">
                                 <div>
-                                    <h4 style="color:#183153; margin-bottom: 8px;"><i class='bx bx-shopping-bag'></i> Commande du ${dateFormatee}</h4>
-                                    <span class="rdv-status ${statutClass}" style="margin-bottom:10px; display:inline-block; ${styleInline}">${achat.status || 'En attente'}</span>
+                                    <h4 style="color:#183153; margin-bottom: 8px;"><i class='bx bx-shopping-bag'></i> Commande du ${escapeHTML(dateFormatee)}</h4>
+                                    <span class="rdv-status ${statutClass}" style="margin-bottom:10px; display:inline-block; ${styleInline}">${escapeHTML(achat.status || "En attente")}</span>
                                 </div>
                                 <div>${actionHtml}</div>
                             </div>
                             ${articlesHtml}
                             <p style="text-align:right; font-weight:bold; color:#183153; margin-top:10px; border-top:1px solid #eee; padding-top:10px;">
-                                Total : ${totalPrix} FCFA
+                                Total : ${totalPrix.toLocaleString("fr-FR")} FCFA
                             </p>
                         </div>
                     </div>
                 `;
-                achatsList.insertAdjacentHTML('beforeend', cardHtml);
+                achatsList.insertAdjacentHTML("beforeend", cardHtml);
             });
-
         } catch (error) {
             console.error("Erreur chargement achats :", error);
             achatsList.innerHTML = `<p style="text-align:center; color:#e74c3c; font-size:14px; padding: 10px;">Impossible de charger l'historique des achats.</p>`;
         }
     }
 
-    // Fonction globale pour annuler une commande
-    window.annulerCommande = async function(id) {
-        if (confirm("Êtes-vous sûr de vouloir annuler cette commande ?")) {
-            try {
-                await updateDoc(doc(db, "commandes", id), { status: "Annulée" });
-                alert("Votre commande a été annulée avec succès.");
-                chargerHistoriqueAchats(); // Recharger l'affichage
-            } catch (error) {
-                console.error("Erreur d'annulation :", error);
-                alert("Impossible d'annuler : " + error.message);
+    if (achatsList) {
+        achatsList.addEventListener("click", async (e) => {
+            const btn = e.target.closest(".btn-cancel-order");
+            if (!btn) return;
+            const id = btn.getAttribute("data-order-id");
+            if (!id) return;
+
+            if (confirm("Êtes-vous sûr de vouloir annuler cette commande ?")) {
+                try {
+                    await updateDoc(doc(db, "commandes", id), { status: "Annulée" });
+                    alert("Votre commande a été annulée avec succès.");
+                    if (currentUserId) chargerHistoriqueAchats(currentUserId);
+                } catch (error) {
+                    console.error("Erreur d'annulation :", error);
+                    alert("Impossible d'annuler : " + error.message);
+                }
             }
-        }
-    };
+        });
+    }
+
     // -----------------------------------------------------------------
     // GESTION IMPRESSION ORDONNANCE (PATIENT)
     // -----------------------------------------------------------------
@@ -409,48 +441,8 @@ document.addEventListener("DOMContentLoaded", () => {
         btnPrintOrd.addEventListener("click", () => {
             const d = window.patientDossierComplet;
             if (!d) return;
-
-            document.getElementById("ord-date-jour").innerText = new Date().toLocaleDateString('fr-FR');
-            
             const username = document.getElementById("display-name").innerText;
-            document.getElementById("ord-patient-nom").innerText = `${d.admin_nom || ''} ${d.admin_prenom || ''}`.trim() || username || '-';
-            document.getElementById("ord-patient-age").innerText = `${d.admin_age ? d.admin_age + ' ans' : '-'} / ${d.admin_sexe || '-'}`;
-            const shortId = currentUserId ? currentUserId.substring(0, 6).toUpperCase() : '-';
-            document.getElementById("ord-patient-id").innerText = "#" + shortId;
-
-            let motifs = [];
-            if(d.motif_baisse_vision) motifs.push("Baisse de vision");
-            if(d.motif_vision_floue) motifs.push("Vision floue");
-            if(d.motif_douleur) motifs.push("Douleur");
-            if(d.motif_rougeur) motifs.push("Rougeur");
-            if(d.motif_routine) motifs.push("Routine");
-            if(d.motif_traumatisme) motifs.push("Traumatisme");
-            if(d.motif_autres) motifs.push(d.motif_autres);
-            
-            let motifFinal = motifs.length > 0 ? motifs.join(', ') : '-';
-            if(d.diag_principal) motifFinal += ` | Diag: ${d.diag_principal}`;
-            
-            document.getElementById("ord-diag").innerText = motifFinal;
-            document.getElementById("ord-obs").innerText = d.diag_associes || '-';
-
-            document.getElementById("ord-medocs").innerText = d.trait_medocs || 'Aucun traitement médical prescrit.';
-
-            document.getElementById("ord-od-sph").innerText = d.od_sph || '-';
-            document.getElementById("ord-od-cyl").innerText = d.od_cyl || '-';
-            document.getElementById("ord-od-axe").innerText = d.od_axe || '-';
-            document.getElementById("ord-od-ac").innerText = d.exam_od_ac_avec || '-';
-
-            document.getElementById("ord-og-sph").innerText = d.og_sph || '-';
-            document.getElementById("ord-og-cyl").innerText = d.og_cyl || '-';
-            document.getElementById("ord-og-axe").innerText = d.og_axe || '-';
-            document.getElementById("ord-og-ac").innerText = d.exam_og_ac_avec || '-';
-
-            const optDetails = [d.trait_prescription, d.trait_recos].filter(Boolean).join('\n');
-            document.getElementById("ord-opt-details").innerText = optDetails || '-';
-
-            document.getElementById("ord-recos").innerText = d.trait_recos || '-';
-            document.getElementById("ord-rdv").innerText = d.trait_prochain_rdv ? new Date(d.trait_prochain_rdv).toLocaleDateString('fr-FR') : '-';
-
+            remplirOrdonnanceModal(d, username, currentUserId);
             ordonnanceModal.style.display = "flex";
         });
     }
@@ -460,5 +452,4 @@ document.addEventListener("DOMContentLoaded", () => {
             ordonnanceModal.style.display = "none";
         });
     }
-
 });

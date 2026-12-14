@@ -106,7 +106,8 @@ nav {
   padding: 80px 20px;
 }
 
-.collections-intro h1 {
+.collections-intro h1,
+.collections-intro h2 {
   font-size: 40px;
   margin-bottom: 30px;
   color: #183153;
@@ -128,7 +129,8 @@ nav {
   display: grid;
 }
 
-.marque-titre h1 {
+.marque-titre h1,
+.marque-titre h2 {
   font-size: clamp(29px, 5vw, 50px);
   text-transform: uppercase;
   padding: 40px;
@@ -386,7 +388,8 @@ nav {
     height: 400px;
   }
 
-  .collections-intro h1 {
+  .collections-intro h1,
+.collections-intro h2 {
     font-size: 34px;
   }
 
@@ -451,7 +454,8 @@ nav {
     height: 300px;
   }
 
-  .collections-intro h1 {
+  .collections-intro h1,
+.collections-intro h2 {
     font-size: 28px;
   }
 

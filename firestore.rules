@@ -1,7 +1,7 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
+
     // Fonction pour vérifier si l'utilisateur est l'administrateur principal
     function isAdmin() {
       return request.auth != null && request.auth.token.email == "barhamoptic70@gmail.com";
@@ -18,30 +18,68 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Collection Rendez-vous : 
-    // - L'admin peut tout faire
-    // - Les utilisateurs normaux peuvent créer un rdv, mais pas les lire ni les modifier
+    // Collection Rendez-vous : Données personnelles protégées
     match /rendezvous/{rdvId} {
-      allow create: if true; 
-      // Tout le monde peut lire pour vérifier les disponibilités
-      allow read: if true;
+      allow create: if request.resource.data.nom is string
+                    && request.resource.data.nom.size() > 0
+                    && request.resource.data.telephone is string
+                    && request.resource.data.telephone.size() > 0
+                    && request.resource.data.date is string
+                    && request.resource.data.heure is string
+                    && request.resource.data.statut == "En attente"
+                    && (
+                      (request.auth == null && request.resource.data.userId == "Non connecté")
+                      || (request.auth != null && request.resource.data.userId == request.auth.uid)
+                    );
+      allow read: if isAdmin() || isMedecin() || (request.auth != null && request.auth.uid == resource.data.userId);
       allow delete: if isAdmin() || isMedecin() || (request.auth != null && request.auth.uid == resource.data.userId);
       allow update: if isAdmin() || isMedecin();
     }
-    
-    // Collection Utilisateurs : Protection absolue du CRM Patient
+
+    // Collection Créneaux : Compteurs anonymes de disponibilité (aucune donnée personnelle)
+    match /creneaux/{slotId} {
+      allow read: if true;
+      allow create: if request.resource.data.keys().hasOnly(['date', 'heure', 'count'])
+                    && request.resource.data.date is string
+                    && request.resource.data.heure is string
+                    && request.resource.data.count is int
+                    && request.resource.data.count >= 0
+                    && request.resource.data.count <= 2;
+      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['date', 'heure', 'count'])
+                    && request.resource.data.count is int
+                    && request.resource.data.count >= 0
+                    && request.resource.data.count <= 2;
+      allow delete: if isAdmin() || isMedecin();
+    }
+
+    // Collection Utilisateurs : Protection du CRM Patient
     match /utilisateurs/{userId} {
-      allow create: if request.auth != null && request.auth.uid == userId;
-      allow read, update: if request.auth != null && request.auth.uid == userId || isAdmin() || isMedecin();
-      // Seul le médecin/admin peut supprimer un dossier patient
+      allow create: if request.auth != null
+                    && request.auth.uid == userId
+                    && !request.resource.data.keys().hasAny(['dossierMedical', 'correction']);
+      allow read: if (request.auth != null && request.auth.uid == userId) || isAdmin() || isMedecin();
+      allow update: if isAdmin() || isMedecin() || (
+                      request.auth != null
+                      && request.auth.uid == userId
+                      && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['dossierMedical', 'correction'])
+                    );
       allow delete: if isAdmin() || isMedecin();
     }
 
     // Collection Commandes : Historique d'achats
     match /commandes/{commandeId} {
-      allow create: if request.auth != null && request.auth.uid == request.resource.data.userId;
+      allow create: if request.auth != null
+                    && request.auth.uid == request.resource.data.userId
+                    && request.resource.data.status == "En attente";
       allow read: if isAdmin() || (request.auth != null && request.auth.uid == resource.data.userId);
-      allow update, delete: if isAdmin() || (request.auth != null && request.auth.uid == resource.data.userId);
+      allow update: if isAdmin() || (
+                      request.auth != null
+                      && request.auth.uid == resource.data.userId
+                      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+                      && (!('status' in resource.data) || resource.data.status == "En attente")
+                      && request.resource.data.status == "Annulée"
+                    );
+      allow delete: if isAdmin();
     }
   }
 }
